@@ -1,6 +1,7 @@
 """MemoDrop - receives audio via webhook, transcribes it with Whisper, shows notes."""
 
 import asyncio
+import html
 import logging
 import mimetypes
 import os
@@ -26,18 +27,25 @@ STATIC_DIR = Path(__file__).parent / "static"
 WHISPER_URL = os.getenv("WHISPER_URL", "http://whisper:9000").rstrip("/")
 WHISPER_LANGUAGE = os.getenv("WHISPER_LANGUAGE", "de").strip()
 WEBHOOK_TOKEN = os.getenv("WEBHOOK_TOKEN", "").strip()
+# The following values are only *initial* values for the settings. Once a value
+# has been saved in the UI (Einstellungen), the stored value wins.
 FORWARD_URL = os.getenv("FORWARD_URL", "").strip()
 FORWARD_TOKEN = os.getenv("FORWARD_TOKEN", "").strip()
 # Recipient for notes without a sender (e.g. uploaded via the web UI)
 DEFAULT_RECIPIENT = os.getenv("DEFAULT_RECIPIENT", "").strip()
-# Send the transcript automatically after the first successful transcription
 AUTO_SEND = os.getenv("AUTO_SEND", "true").strip().lower() in ("1", "true", "yes", "on")
+# Trilium ETAPI, e.g. http://192.168.1.10:8081 (with or without /etapi)
+TRILIUM_URL = os.getenv("TRILIUM_URL", "").strip().rstrip("/")
+TRILIUM_TOKEN = os.getenv("TRILIUM_TOKEN", "").strip()
+TRILIUM_NOTE_ID = os.getenv("TRILIUM_NOTE_ID", "").strip()
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "200")) * 1024 * 1024
 
 log = logging.getLogger("memodrop")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 queue: asyncio.Queue[str] = asyncio.Queue()
+# Trilium has no append endpoint (GET + PUT), so appends must not overlap.
+trilium_lock = asyncio.Lock()
 
 
 # --------------------------------------------------------------------------- db
@@ -67,9 +75,54 @@ def init_db() -> None:
             """
         )
         existing = {r["name"] for r in conn.execute("PRAGMA table_info(notes)")}
-        for col in ("sender", "caption"):
+        # source: 'webhook' (signal bot) or 'web' (upload/recording in the browser)
+        for col in ("sender", "caption", "send_error", "trilium_at", "trilium_error", "source"):
             if col not in existing:
                 conn.execute(f"ALTER TABLE notes ADD COLUMN {col} TEXT")
+        conn.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+
+
+# --------------------------------------------------------------------- settings
+
+SETTING_DEFAULTS = {
+    "signal_reply": AUTO_SEND,        # reply to memos from the signal bot
+    "signal_reply_web": False,        # also reply to uploads/recordings from the browser
+    "forward_url": FORWARD_URL,
+    "forward_token": FORWARD_TOKEN,
+    "default_recipient": DEFAULT_RECIPIENT,
+    "trilium_enabled": False,
+    "trilium_url": TRILIUM_URL,
+    "trilium_token": TRILIUM_TOKEN,
+    "trilium_note_id": TRILIUM_NOTE_ID,
+}
+# Never sent to the browser - the UI only learns whether they are set.
+SECRET_KEYS = ("forward_token", "trilium_token")
+
+
+def get_settings() -> dict:
+    with db() as conn:
+        stored = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings")}
+    out = {}
+    for key, default in SETTING_DEFAULTS.items():
+        if key not in stored:
+            out[key] = default
+        elif isinstance(default, bool):
+            out[key] = stored[key] == "1"
+        else:
+            out[key] = stored[key]
+    return out
+
+
+def save_settings(values: dict) -> None:
+    with db() as conn:
+        for key, value in values.items():
+            if isinstance(value, bool):
+                value = "1" if value else "0"
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?)"
+                " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
 
 
 def now() -> str:
@@ -149,36 +202,114 @@ async def transcribe(client: httpx.AsyncClient, note_id: str) -> None:
     update_note(note_id, text=text.strip(), status="done", error=None)
     log.info("Transcribed note %s (%d chars)", note_id, len(text))
 
-    # Auto-send only the first time: a note that was already sent keeps its sent_at.
-    # Notes without a recipient (web uploads/recordings, no DEFAULT_RECIPIENT) are not auto-sent.
-    has_recipient = bool(note["sender"] or DEFAULT_RECIPIENT)
-    if AUTO_SEND and FORWARD_URL and has_recipient and note["sent_at"] is None and text.strip():
+    if text.strip():
+        await deliver(client, note)
+
+
+async def deliver(client: httpx.AsyncClient, note: sqlite3.Row) -> None:
+    """Pass a freshly transcribed note on to the targets enabled in the settings.
+
+    Each target only fires the first time: a note that was already delivered keeps
+    its sent_at / trilium_at, so "Neu transkribieren" doesn't deliver it again.
+    """
+    s = get_settings()
+    note_id = note["id"]
+
+    # Browser uploads/recordings have their own switch; notes without any recipient
+    # (no sender, no default recipient) are never sent.
+    from_web = note["source"] == "web"
+    wants_reply = s["signal_reply_web"] if from_web else s["signal_reply"]
+    has_recipient = bool(note["sender"] or s["default_recipient"])
+    if wants_reply and s["forward_url"] and has_recipient and note["sent_at"] is None:
         try:
-            await forward_note(client, note_id)
+            await forward_note(client, note_id, s)
         except Exception as exc:  # noqa: BLE001
-            log.warning("Auto-send failed for %s: %s", note_id, exc)
-            update_note(note_id, error=f"Senden fehlgeschlagen: {exc}"[:500])
+            log.warning("Signal reply failed for %s: %s", note_id, exc)
+            update_note(note_id, send_error=str(exc)[:500])
+
+    if s["trilium_enabled"] and trilium_ready(s) and note["trilium_at"] is None:
+        try:
+            await trilium_append(client, note_id, s)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Trilium append failed for %s: %s", note_id, exc)
+            update_note(note_id, trilium_error=str(exc)[:500])
 
 
-async def forward_note(client: httpx.AsyncClient, note_id: str) -> None:
+async def forward_note(client: httpx.AsyncClient, note_id: str, s: dict) -> None:
     """POST the transcript: {"recipient": ..., "message": ...}."""
+    if not s["forward_url"]:
+        raise RuntimeError("Keine Signal-Bot-URL eingetragen")
     note = get_note(note_id)
-    recipient = note["sender"] or DEFAULT_RECIPIENT
+    recipient = note["sender"] or s["default_recipient"]
     if not recipient:
-        raise RuntimeError("Kein Empfänger (weder Absender noch DEFAULT_RECIPIENT)")
+        raise RuntimeError("Kein Empfänger (weder Absender noch Standard-Empfänger)")
     if not note["text"].strip():
         raise RuntimeError("Kein Text zum Senden")
-    headers = {"Authorization": f"Bearer {FORWARD_TOKEN}"} if FORWARD_TOKEN else {}
+    headers = {"Authorization": f"Bearer {s['forward_token']}"} if s["forward_token"] else {}
     resp = await client.post(
-        FORWARD_URL,
+        s["forward_url"],
         json={"recipient": recipient, "message": note["text"]},
         headers=headers,
         timeout=30,
     )
     if resp.status_code >= 400:
         raise RuntimeError(f"Hook antwortete mit {resp.status_code}: {resp.text[:200]}")
-    update_note(note_id, sent_at=now(), error=None)
+    update_note(note_id, sent_at=now(), send_error=None)
     log.info("Sent note %s to %s", note_id, recipient)
+
+
+# ---------------------------------------------------------------------- trilium
+
+def trilium_ready(s: dict) -> bool:
+    return bool(s["trilium_url"] and s["trilium_token"] and s["trilium_note_id"])
+
+
+def trilium_api(s: dict, path: str) -> str:
+    base = s["trilium_url"].rstrip("/")
+    if not base.endswith("/etapi"):
+        base += "/etapi"
+    return f"{base}{path}"
+
+
+def trilium_check(resp: httpx.Response, target: str) -> None:
+    if resp.status_code == 401:
+        raise RuntimeError("Trilium: Token ungültig (401)")
+    if resp.status_code == 404:
+        raise RuntimeError(f"Trilium: Notiz '{target}' nicht gefunden (404)")
+    if resp.status_code >= 400:
+        raise RuntimeError(f"Trilium antwortete mit {resp.status_code}: {resp.text[:200]}")
+
+
+async def trilium_append(client: httpx.AsyncClient, note_id: str, s: dict) -> None:
+    """Append the transcript to the Trilium note configured in the settings.
+
+    ETAPI has no append endpoint: read the note's HTML (GET /notes/{id}/content),
+    add a block and write everything back (PUT, Content-Type text/plain).
+    """
+    note = get_note(note_id)
+    text = note["text"].strip()
+    if not text:
+        raise RuntimeError("Kein Text zum Übertragen")
+
+    stamp = datetime.fromisoformat(note["created_at"]).astimezone().strftime("%d.%m.%Y %H:%M")
+    body = "<br>".join(html.escape(line) for line in text.splitlines())
+    entry = f"<h3>{stamp}</h3><p>{body}</p>"
+
+    target = s["trilium_note_id"]
+    headers = {"Authorization": s["trilium_token"]}
+    url = trilium_api(s, f"/notes/{target}/content")
+    async with trilium_lock:
+        resp = await client.get(url, headers=headers, timeout=30)
+        trilium_check(resp, target)
+        resp = await client.put(
+            url,
+            content=(resp.text + entry).encode(),
+            headers={**headers, "Content-Type": "text/plain"},
+            timeout=30,
+        )
+        trilium_check(resp, target)
+    update_note(note_id, trilium_at=now(), trilium_error=None)
+    log.info("Appended note %s to Trilium note %s", note_id, target)
 
 
 async def worker() -> None:
@@ -223,9 +354,9 @@ def safe_ext(filename: str | None, content_type: str | None) -> str:
     return ext if re.fullmatch(r"\.[a-z0-9]{1,5}", ext) else ".bin"
 
 
-async def store_audio(request: Request) -> dict:
+async def store_audio(request: Request, source: str) -> dict:
     """Accepts multipart/form-data (any file field, optional text fields
-    `sender` and `text`) or a raw audio body."""
+    `sender` and `text`) or a raw audio body. `source` is 'webhook' or 'web'."""
     content_type = request.headers.get("content-type", "")
     sender = caption = None
     if content_type.startswith("multipart/form-data"):
@@ -253,9 +384,9 @@ async def store_audio(request: Request) -> dict:
     (AUDIO_DIR / audio_file).write_bytes(data)
     with db() as conn:
         conn.execute(
-            "INSERT INTO notes (id, created_at, audio_file, original_filename, sender, caption)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (note_id, now(), audio_file, filename, sender, caption),
+            "INSERT INTO notes (id, created_at, audio_file, original_filename, sender, caption, source)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (note_id, now(), audio_file, filename, sender, caption, source),
         )
     await queue.put(note_id)
     log.info("Stored audio %s (%d bytes) as note %s", filename, len(data), note_id)
@@ -268,13 +399,13 @@ async def webhook(request: Request):
         token = request.headers.get("x-webhook-token") or request.query_params.get("token")
         if token != WEBHOOK_TOKEN:
             raise HTTPException(401, "Ungültiges Token")
-    return await store_audio(request)
+    return await store_audio(request, "webhook")
 
 
 @app.post("/api/upload", status_code=202)
 async def upload(request: Request):
-    """Upload from the web UI."""
-    return await store_audio(request)
+    """Upload or recording from the web UI."""
+    return await store_audio(request, "web")
 
 
 # ------------------------------------------------------------------------ notes
@@ -287,7 +418,80 @@ def to_dict(row: sqlite3.Row) -> dict:
 
 @app.get("/api/config")
 def config():
-    return {"forward_enabled": bool(FORWARD_URL)}
+    s = get_settings()
+    return {"forward_enabled": bool(s["forward_url"]), "trilium_enabled": trilium_ready(s)}
+
+
+@app.get("/api/settings")
+def read_settings():
+    # Tokens are never sent to the browser, only whether they are set.
+    s = get_settings()
+    for key in SECRET_KEYS:
+        s[f"{key}_set"] = bool(s.pop(key))
+    return s
+
+
+class SettingsUpdate(BaseModel):
+    signal_reply: bool | None = None
+    signal_reply_web: bool | None = None
+    forward_url: str | None = None
+    forward_token: str | None = None      # None = keep, "" = remove
+    default_recipient: str | None = None
+    trilium_enabled: bool | None = None
+    trilium_url: str | None = None
+    trilium_token: str | None = None      # None = keep, "" = remove
+    trilium_note_id: str | None = None
+
+
+@app.put("/api/settings")
+def write_settings(body: SettingsUpdate):
+    values = body.model_dump(exclude_none=True)
+    current = get_settings()
+    for key, value in values.items():
+        if isinstance(value, str):
+            values[key] = value.strip()
+
+    for key in ("forward_url", "trilium_url"):
+        url = values.get(key)
+        if url and not re.match(r"https?://", url):
+            raise HTTPException(400, "URL muss mit http:// oder https:// beginnen")
+    note_id = values.get("trilium_note_id")
+    if note_id and not re.fullmatch(r"[A-Za-z0-9_]{4,32}", note_id):
+        raise HTTPException(400, "Ungültige Notiz-ID (4–32 Zeichen, nur Buchstaben, Ziffern, _)")
+
+    # A stored token is only ever sent to the URL it was entered for: changing the
+    # URL requires entering the token again (or removing it).
+    for url_key, token_key in (("forward_url", "forward_token"), ("trilium_url", "trilium_token")):
+        url_changed = url_key in values and values[url_key].rstrip("/") != current[url_key].rstrip("/")
+        if url_changed and current[token_key] and token_key not in values:
+            raise HTTPException(400, "URL geändert – bitte das Token erneut eingeben")
+
+    save_settings(values)
+    return read_settings()
+
+
+@app.post("/api/settings/trilium-test")
+async def trilium_test():
+    """Check URL, token and note ID by reading the target note's metadata."""
+    s = get_settings()
+    if not (s["trilium_url"] and s["trilium_token"]):
+        raise HTTPException(400, "Trilium-URL und Token eintragen")
+    target = s["trilium_note_id"]
+    if not target:
+        raise HTTPException(400, "Keine Notiz-ID eingetragen")
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(trilium_api(s, f"/notes/{target}"),
+                                    headers={"Authorization": s["trilium_token"]}, timeout=10)
+        trilium_check(resp, target)
+        meta = resp.json()
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"Trilium nicht erreichbar: {exc}") from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    if meta.get("type") != "text":
+        raise HTTPException(400, f"Notiz '{meta.get('title')}' ist vom Typ '{meta.get('type')}', erwartet: Text")
+    return {"ok": True, "title": meta.get("title")}
 
 
 @app.get("/api/notes")
@@ -369,14 +573,31 @@ async def retranscribe(note_id: str):
 
 @app.post("/api/notes/{note_id}/send")
 async def send_note(note_id: str):
-    if not FORWARD_URL:
-        raise HTTPException(400, "FORWARD_URL ist nicht konfiguriert")
+    s = get_settings()
+    if not s["forward_url"]:
+        raise HTTPException(400, "Signal ist nicht eingerichtet")
     get_note(note_id)
     try:
         async with httpx.AsyncClient() as client:
-            await forward_note(client, note_id)
+            await forward_note(client, note_id, s)
     except (httpx.HTTPError, RuntimeError) as exc:
+        update_note(note_id, send_error=str(exc)[:500])
         raise HTTPException(502, f"Senden fehlgeschlagen: {exc}") from exc
+    return {"ok": True}
+
+
+@app.post("/api/notes/{note_id}/trilium")
+async def trilium_note(note_id: str):
+    s = get_settings()
+    if not trilium_ready(s):
+        raise HTTPException(400, "Trilium ist nicht eingerichtet")
+    get_note(note_id)
+    try:
+        async with httpx.AsyncClient() as client:
+            await trilium_append(client, note_id, s)
+    except (httpx.HTTPError, RuntimeError) as exc:
+        update_note(note_id, trilium_error=str(exc)[:500])
+        raise HTTPException(502, f"Trilium fehlgeschlagen: {exc}") from exc
     return {"ok": True}
 
 

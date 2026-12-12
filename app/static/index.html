@@ -109,6 +109,40 @@
     .note { padding: 16px 16px 12px; }
     .text { font-size: 18px; }
   }
+  /* settings gear: next to "Notizen" on desktop, right end of the top row on phones */
+  .icon-btn { width: 38px; height: 38px; padding: 0; display: grid; place-items: center; }
+  .icon-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8;
+                  stroke-linecap: round; stroke-linejoin: round; }
+  .bar .icon-btn { margin-right: -6px; }  /* same spacing to "Notizen" as between the nav buttons */
+
+  /* settings */
+  #settingsView h2 { font-size: 22px; margin: 4px 0 14px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+          padding: 18px 20px; margin-bottom: 14px; }
+  .card h3 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .switch-row { display: flex; gap: 14px; align-items: flex-start; cursor: pointer; }
+  .switch-row + .switch-row { margin-top: 14px; }
+  .field .opt { font-size: 13px; }
+  .switch-row small { display: block; color: var(--muted); font-size: 14px; margin-top: 2px; }
+  .switch-row input { appearance: none; -webkit-appearance: none; width: 46px; height: 28px; margin: 0;
+                      border-radius: 99px; background: var(--border); position: relative; flex: none;
+                      cursor: pointer; transition: background .15s; }
+  .switch-row input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px;
+                             border-radius: 50%; background: #fff; transition: transform .15s;
+                             box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+  .switch-row input:checked { background: var(--accent); }
+  .switch-row input:checked::after { transform: translateX(18px); }
+  .switch-row input:disabled { opacity: .45; cursor: default; }
+  .field { display: block; margin-top: 16px; font-size: 14px; color: var(--muted); }
+  .field input { display: block; width: 100%; margin-top: 4px; padding: 9px 12px; border-radius: 8px;
+                 border: 1px solid var(--border); background: var(--bg); color: var(--text);
+                 font: inherit; font-family: ui-monospace, Consolas, monospace; }
+  .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .hint { font-size: 14px; color: var(--muted); margin: 10px 0 0; }
+  .hint:empty { display: none; }
+  .hint.ok { color: var(--ok); }
+  .hint.warn, .hint.bad { color: var(--danger); }
+
   .empty-state { text-align: center; color: var(--muted); padding: 48px 0; }
   .toolbar { display: flex; justify-content: flex-end; margin-bottom: 12px; }
   #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text);
@@ -125,6 +159,11 @@
 <header>
   <div class="bar">
     <h1>Memo<span>Drop</span></h1>
+    <!-- Desktop: sits right before "Notizen". Phone: the nav is fixed at the bottom,
+         so the gear ends up right-aligned in the top row. -->
+    <button class="tab icon-btn" data-view="settings" title="Einstellungen" aria-label="Einstellungen">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
     <nav class="nav">
       <button class="tab active" data-view="active">
         <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Notizen</span>
@@ -144,16 +183,77 @@
 </header>
 
 <main>
-  <input type="search" id="search" placeholder="Notizen durchsuchen …">
-  <div class="toolbar" id="trashToolbar" hidden>
-    <button class="danger" id="emptyTrash">Papierkorb leeren</button>
+  <div id="notesView">
+    <input type="search" id="search" placeholder="Notizen durchsuchen …">
+    <div class="toolbar" id="trashToolbar" hidden>
+      <button class="danger" id="emptyTrash">Papierkorb leeren</button>
+    </div>
+    <div id="list"></div>
   </div>
-  <div id="list"></div>
+
+  <section id="settingsView" hidden>
+    <h2>Einstellungen</h2>
+
+    <div class="card">
+      <h3>Signal</h3>
+      <label class="switch-row">
+        <input type="checkbox" id="setSignal">
+        <span><b>Per Signal antworten</b>
+          <small>Sprachnachrichten vom Signal-Bot: nach der ersten Transkription geht der Text an den Absender zurück.</small></span>
+      </label>
+      <label class="switch-row">
+        <input type="checkbox" id="setSignalWeb">
+        <span><b>Auch Browser-Aufnahmen schicken</b>
+          <small>Aufnahmen und Uploads hier in der Oberfläche ebenfalls per Signal schicken (an den Standard-Empfänger).</small></span>
+      </label>
+      <label class="field">Signal-Bot URL
+        <input id="setForwardUrl" placeholder="http://host.docker.internal:3030/send" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field">Standard-Empfänger
+        <input id="setRecipient" placeholder="+49…" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field">Token <span class="opt">(optional, wird als „Authorization: Bearer …“ geschickt)</span>
+        <input id="setForwardToken" type="password" autocomplete="new-password" spellcheck="false">
+      </label>
+      <div class="row">
+        <button class="primary" id="saveSignal">Speichern</button>
+        <button class="danger" data-clear="forward_token" hidden>Token entfernen</button>
+      </div>
+      <p class="hint" id="signalStatus"></p>
+    </div>
+
+    <div class="card">
+      <h3>Trilium</h3>
+      <label class="switch-row">
+        <input type="checkbox" id="setTrilium">
+        <span><b>In Trilium schreiben</b>
+          <small>Nach der ersten Transkription wird der Text mit Datum und Uhrzeit unten an die Ziel-Notiz angehängt.</small></span>
+      </label>
+      <label class="field">Trilium URL
+        <input id="setTriliumUrl" placeholder="http://host.docker.internal:8081" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field">ETAPI-Token <span class="opt">(Trilium → Optionen → ETAPI)</span>
+        <input id="setTriliumToken" type="password" autocomplete="new-password" spellcheck="false">
+      </label>
+      <label class="field">Ziel-Notiz-ID
+        <input id="setNoteId" placeholder="z. B. aBcD1234eFgH" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="row">
+        <button class="primary" id="saveTrilium">Speichern</button>
+        <button id="testTrilium">Verbindung testen</button>
+        <button class="danger" data-clear="trilium_token" hidden>Token entfernen</button>
+      </div>
+      <p class="hint" id="triliumStatus"></p>
+    </div>
+
+    <p class="hint">Tokens werden nie im Browser angezeigt. Ein leeres Token-Feld lässt das gespeicherte Token unverändert.
+      Wird eine URL geändert, muss das Token neu eingegeben werden.</p>
+  </section>
 </main>
 <div id="toast"></div>
 
 <script>
-const state = { view: "active", notes: [], forward: false, editing: null, lastJson: "" };
+const state = { view: "active", notes: [], forward: false, trilium: false, editing: null, lastJson: "" };
 const $ = (s) => document.querySelector(s);
 
 function esc(s) {
@@ -182,6 +282,7 @@ async function api(path, opts = {}) {
 }
 
 async function load() {
+  if (state.view === "settings") return;
   if (state.editing || isPlaying()) return;  // don't clobber an open editor or running playback
   const data = await api(`/api/notes?view=${state.view}`);
   $("#trashCount").textContent = data.trash_count ? ` ${data.trash_count}` : "";
@@ -210,7 +311,12 @@ function noteHtml(n) {
   const badge = busy
     ? `<span class="badge ${n.status}"><span class="spinner"></span>${n.status === "pending" ? "In Warteschlange" : "Wird transkribiert"}</span>`
     : n.status === "error" ? `<span class="badge error">Fehler</span>`
-    : n.sent_at ? `<span class="badge sent" title="${esc(fmtDate(n.sent_at))}">Gesendet</span>` : "";
+    : [n.sent_at && `<span class="badge sent" title="${esc(fmtDate(n.sent_at))}">✓ Signal</span>`,
+       n.trilium_at && `<span class="badge sent" title="${esc(fmtDate(n.trilium_at))}">✓ Trilium</span>`]
+        .filter(Boolean).join("");
+  const triliumErr = n.trilium_error && (n.trilium_error.startsWith("Trilium") ? n.trilium_error : `Trilium: ${n.trilium_error}`);
+  const errors = [n.error, n.send_error && `Signal: ${n.send_error}`, triliumErr]
+    .filter(Boolean).map((e) => `<div class="err">${esc(e)}</div>`).join("");
   const text = n.text
     ? `<div class="text" data-edit="${n.id}">${esc(n.text)}</div>`
     : `<div class="text empty">${busy ? "Transkription läuft …" : "(kein Text)"}</div>`;
@@ -226,7 +332,8 @@ function noteHtml(n) {
        <button data-act="delete" class="danger">Endgültig löschen</button>
        <span class="spacer"></span>${player}`
     : `<button data-act="copy" ${n.text ? "" : "disabled"}>Kopieren</button>
-       ${state.forward ? `<button data-act="send" ${n.text ? "" : "disabled"}>Senden</button>` : ""}
+       ${state.forward ? `<button data-act="send" ${n.text ? "" : "disabled"} title="Text per Signal schicken">Signal</button>` : ""}
+       ${state.trilium ? `<button data-act="trilium" ${n.text ? "" : "disabled"} title="Text an die Trilium-Notiz anhängen">Trilium</button>` : ""}
        ${n.status === "error" || n.status === "done" ? `<button data-act="retranscribe">Neu transkribieren</button>` : ""}
        <button data-act="trash" class="danger">Papierkorb</button>
        <span class="spacer"></span>${player}`;
@@ -234,7 +341,7 @@ function noteHtml(n) {
     <div class="meta"><span title="${esc(new Date(n.created_at).toLocaleString("de-DE"))}">${esc(fmtDate(n.created_at))}</span>${badge}</div>
     ${n.caption ? `<div class="caption">${esc(n.caption)}</div>` : ""}
     ${text}
-    ${n.error ? `<div class="err">${esc(n.error)}</div>` : ""}
+    ${errors}
     <div class="actions">${actions}</div>
   </article>`;
 }
@@ -298,13 +405,14 @@ async function action(act, id, btn) {
     }
     if (act === "delete" && !confirm("Notiz und Audiodatei endgültig löschen?")) return;
     btn.disabled = true;
-    if (act === "send") { await api(`/api/notes/${id}/send`, { method: "POST" }); toast("Gesendet"); }
+    if (act === "send") { await api(`/api/notes/${id}/send`, { method: "POST" }); toast("Per Signal gesendet"); }
+    if (act === "trilium") { await api(`/api/notes/${id}/trilium`, { method: "POST" }); toast("In Trilium gespeichert"); }
     if (act === "trash") { await api(`/api/notes/${id}/trash`, { method: "POST" }); toast("In den Papierkorb verschoben"); }
     if (act === "restore") { await api(`/api/notes/${id}/restore`, { method: "POST" }); toast("Wiederhergestellt"); }
     if (act === "delete") { await api(`/api/notes/${id}`, { method: "DELETE" }); toast("Gelöscht"); }
     if (act === "retranscribe") { await api(`/api/notes/${id}/retranscribe`, { method: "POST" }); }
   } catch (e) {
-    toast(e.message); btn.disabled = false; return;
+    toast(e.message); btn.disabled = false; state.lastJson = ""; load(); return;  // reload to show stored error
   }
   await load();
 }
@@ -329,8 +437,16 @@ $("#list").addEventListener("click", (e) => {
   if (txt && state.view === "active" && !state.editing && !window.getSelection().toString()) startEdit(txt);
 });
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
+  // the gear toggles: clicking it again goes back to the notes
+  if (t.dataset.view === "settings" && state.view === "settings") {
+    return document.querySelector('.tab[data-view="active"]').click();
+  }
   document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === t));
-  state.view = t.dataset.view; state.editing = null; state.lastJson = ""; load();
+  state.view = t.dataset.view; state.editing = null; state.lastJson = "";
+  const settings = state.view === "settings";
+  $("#notesView").hidden = settings;
+  $("#settingsView").hidden = !settings;
+  if (settings) loadSettings().catch((e) => toast(e.message)); else load();
 }));
 $("#search").addEventListener("input", render);
 $("#emptyTrash").addEventListener("click", async () => {
@@ -400,7 +516,91 @@ $("#recBtn").addEventListener("click", async () => {
   setRecUi(true);
 });
 
-api("/api/config").then((c) => { state.forward = c.forward_enabled; state.lastJson = ""; load(); });
+// ---- settings
+async function refreshConfig() {
+  const c = await api("/api/config");
+  state.forward = c.forward_enabled; state.trilium = c.trilium_enabled; state.lastJson = "";
+}
+
+// Token fields are write-only: the server only says whether a token is stored.
+function setTokenField(input, key, isSet) {
+  input.value = "";
+  input.placeholder = isSet ? "●●●●●●●● gespeichert – leer lassen = beibehalten" : "nicht gesetzt";
+  document.querySelector(`[data-clear="${key}"]`).hidden = !isSet;
+}
+
+async function loadSettings() {
+  const s = await api("/api/settings");
+  $("#setSignal").checked = s.signal_reply;
+  $("#setSignalWeb").checked = s.signal_reply_web;
+  $("#setForwardUrl").value = s.forward_url;
+  $("#setRecipient").value = s.default_recipient;
+  setTokenField($("#setForwardToken"), "forward_token", s.forward_token_set);
+  $("#setTrilium").checked = s.trilium_enabled;
+  $("#setTriliumUrl").value = s.trilium_url;
+  setTokenField($("#setTriliumToken"), "trilium_token", s.trilium_token_set);
+  $("#setNoteId").value = s.trilium_note_id;
+}
+
+async function saveSettings(values) {
+  await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values) });
+  await refreshConfig();
+}
+
+function status(sel, msg, cls = "") {
+  const el = $(sel); el.textContent = msg; el.className = `hint ${cls}`;
+}
+
+function toggle(sel, key, on, off) {
+  $(sel).addEventListener("change", async (e) => {
+    try { await saveSettings({ [key]: e.target.checked }); toast(e.target.checked ? on : off); }
+    catch (err) { toast(err.message); loadSettings(); }
+  });
+}
+toggle("#setSignal", "signal_reply", "Signal-Antwort an", "Signal-Antwort aus");
+toggle("#setSignalWeb", "signal_reply_web", "Browser-Aufnahmen werden geschickt", "Browser-Aufnahmen werden nicht geschickt");
+toggle("#setTrilium", "trilium_enabled", "Trilium an", "Trilium aus");
+
+function cardValues(fields, tokenSel, tokenKey) {
+  const v = Object.fromEntries(Object.entries(fields).map(([k, sel]) => [k, $(sel).value.trim()]));
+  const token = $(tokenSel).value.trim();
+  if (token) v[tokenKey] = token;  // empty = keep stored token
+  return v;
+}
+const signalValues = () => cardValues(
+  { forward_url: "#setForwardUrl", default_recipient: "#setRecipient" }, "#setForwardToken", "forward_token");
+const triliumValues = () => cardValues(
+  { trilium_url: "#setTriliumUrl", trilium_note_id: "#setNoteId" }, "#setTriliumToken", "trilium_token");
+
+$("#saveSignal").addEventListener("click", async () => {
+  try { await saveSettings(signalValues()); await loadSettings(); status("#signalStatus", "Gespeichert.", "ok"); }
+  catch (err) { status("#signalStatus", err.message, "bad"); }
+});
+$("#saveTrilium").addEventListener("click", async () => {
+  try { await saveSettings(triliumValues()); await loadSettings(); status("#triliumStatus", "Gespeichert.", "ok"); }
+  catch (err) { status("#triliumStatus", err.message, "bad"); }
+});
+$("#testTrilium").addEventListener("click", async (e) => {
+  e.target.disabled = true; status("#triliumStatus", "Teste Verbindung …");
+  try {
+    await saveSettings(triliumValues()); await loadSettings();
+    const r = await api("/api/settings/trilium-test", { method: "POST" });
+    status("#triliumStatus", `✓ Verbunden – Ziel-Notiz: „${r.title}“`, "ok");
+  } catch (err) { status("#triliumStatus", err.message, "bad"); }
+  e.target.disabled = false;
+});
+document.querySelectorAll("[data-clear]").forEach((b) => b.addEventListener("click", async () => {
+  if (!confirm("Gespeichertes Token entfernen?")) return;
+  try { await saveSettings({ [b.dataset.clear]: "" }); await loadSettings(); toast("Token entfernt"); }
+  catch (err) { toast(err.message); }
+}));
+// Enter in a text field saves its card
+$("#settingsView").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || e.target.tagName !== "INPUT" || e.target.type === "checkbox") return;
+  e.target.closest(".card").querySelector("button.primary").click();
+});
+
+refreshConfig().then(load);
 load();
 setInterval(() => load().catch(() => {}), 4000);
 </script>

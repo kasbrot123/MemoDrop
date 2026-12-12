@@ -70,7 +70,27 @@ Nach der **ersten** erfolgreichen Transkription schickt MemoDrop automatisch (`A
 { "recipient": "<sender der Notiz oder DEFAULT_RECIPIENT>", "message": "<Transkript>" }
 ```
 
-„Neu transkribieren“ schickt eine bereits gesendete Notiz nicht erneut. Über den Button „Senden“ lässt sich der (ggf. bearbeitete) Text jederzeit manuell schicken. Schlägt das Senden fehl, steht der Fehler rot an der Notiz.
+„Neu transkribieren“ schickt eine bereits gesendete Notiz nicht erneut. Über den Button „Signal“ lässt sich der (ggf. bearbeitete) Text jederzeit manuell schicken. Schlägt das Senden fehl, steht der Fehler rot an der Notiz.
+
+## Einstellungen
+
+Unter **Einstellungen** (Zahnrad oben links) lässt sich getrennt ein- und ausschalten, wohin ein neues Transkript nach der ersten Transkription geht:
+
+- **Per Signal antworten** – Sprachnachrichten vom Signal-Bot werden per POST an die Signal-Bot-URL zurückgeschickt
+- **Auch Browser-Aufnahmen schicken** – standardmäßig aus: Aufnahmen/Uploads in der Oberfläche lösen keine Signal-Nachricht aus
+- **In Trilium schreiben** – Text wird an eine Trilium-Notiz angehängt
+
+Dort werden auch Signal-Bot-URL, Standard-Empfänger, Trilium-URL, Notiz-ID und die Tokens eingetragen. Die Werte in der `.env` sind nur Startwerte. Tokens werden nie an den Browser zurückgegeben; wird eine URL geändert, muss das zugehörige Token neu eingegeben werden.
+
+Unabhängig davon gibt es an jeder Notiz die Buttons „Signal“ und „Trilium“ zum manuellen Übertragen.
+
+## Trilium
+
+MemoDrop nutzt die Trilium-ETAPI. Da es dort keinen „Anhängen“-Befehl gibt, liest MemoDrop den Inhalt der Ziel-Notiz (`GET /etapi/notes/{id}/content`), hängt einen Block mit Überschrift (Datum/Uhrzeit) und dem Text an und schreibt alles zurück (`PUT …/content`, `Content-Type: text/plain`).
+
+1. In Trilium: **Optionen → ETAPI → Neues Token erstellen**
+2. Ziel-Notiz in Trilium anlegen (Typ **Text**), ihre Notiz-ID kopieren – steht in der Adresszeile nach dem letzten `/` (`#root/…/<ID>`) bzw. im Reiter „Notizinformationen“
+3. In MemoDrop unter Einstellungen: Trilium-URL (z. B. `http://host.docker.internal:8081` oder `http://<Server-IP>:<Port>`), Token und Notiz-ID eintragen, „Verbindung testen“, Schalter einschalten
 
 ## REST-API
 

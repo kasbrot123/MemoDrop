@@ -12,6 +12,9 @@ services:
       FORWARD_TOKEN: ${FORWARD_TOKEN:-}
       DEFAULT_RECIPIENT: ${DEFAULT_RECIPIENT:-}
       AUTO_SEND: ${AUTO_SEND:-true}
+      TRILIUM_URL: ${TRILIUM_URL:-}
+      TRILIUM_TOKEN: ${TRILIUM_TOKEN:-}
+      TRILIUM_NOTE_ID: ${TRILIUM_NOTE_ID:-}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-200}
       TZ: ${TZ:-Europe/Berlin}
     volumes:
