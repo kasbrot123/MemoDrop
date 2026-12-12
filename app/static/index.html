@@ -2,7 +2,8 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#3b5bdb">
 <title>MemoDrop</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎙️</text></svg>">
 <style>
@@ -27,7 +28,10 @@
          display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   h1 { font-size: 23px; margin: 0; margin-right: auto; letter-spacing: -.01em; }
   h1 span { color: var(--accent); }
-  .tabs { display: flex; gap: 4px; }
+  .nav { display: flex; gap: 6px; align-items: center; }
+  .nav button { display: inline-flex; align-items: center; gap: 6px; }
+  .nav svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2;
+             stroke-linecap: round; stroke-linejoin: round; flex: none; }
   button { font: inherit; cursor: pointer; border: 1px solid var(--border); background: var(--card);
            color: var(--text); border-radius: 8px; padding: 6px 12px; }
   button:hover { border-color: var(--muted); }
@@ -80,6 +84,31 @@
   .player .fill { height: 100%; width: 0; border-radius: 2px; background: var(--accent); }
   .player .time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; }
   @media (max-width: 520px) { .actions .spacer { display: none; } .player { flex: 1 1 100%; order: 10; } }
+
+  /* phone: navigation as a fixed bottom bar */
+  @media (max-width: 640px) {
+    .bar { padding: 10px 16px; }
+    .nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: grid;
+           grid-template-columns: repeat(4, 1fr); gap: 4px; background: var(--card);
+           border-top: 1px solid var(--border);
+           padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
+    .nav button, .nav button:hover, .nav button.rec, .nav button.rec:hover, .nav button.primary {
+      flex-direction: column; justify-content: center; gap: 3px; padding: 6px 0; min-height: 54px;
+      border: none; border-radius: 12px; background: none; color: var(--muted);
+      font-size: 12px; line-height: 1.2; }
+    .nav svg { width: 24px; height: 24px; }
+    .nav .tab.active { color: var(--accent); background: var(--accent-soft); }
+    .nav button.primary { color: var(--accent); }
+    .nav button.rec { color: #e03131; }
+    .nav button.rec .dot { width: 22px; height: 22px; background: #e03131; margin: 1px; }
+    .nav button.rec.recording { background: #e03131; color: #fff; }
+    .nav button.rec.recording .dot { width: 18px; height: 18px; margin: 3px; background: #fff; }
+    .nav .count { margin-left: 2px; }
+    main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+    body #toast { bottom: calc(84px + env(safe-area-inset-bottom)); }  /* beats the base rule below */
+    .note { padding: 16px 16px 12px; }
+    .text { font-size: 18px; }
+  }
   .empty-state { text-align: center; color: var(--muted); padding: 48px 0; }
   .toolbar { display: flex; justify-content: flex-end; margin-bottom: 12px; }
   #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text);
@@ -96,12 +125,20 @@
 <header>
   <div class="bar">
     <h1>Memo<span>Drop</span></h1>
-    <div class="tabs">
-      <button class="tab active" data-view="active">Notizen</button>
-      <button class="tab" data-view="trash">Papierkorb<span class="count" id="trashCount"></span></button>
-    </div>
-    <button class="primary" id="uploadBtn">+ Audio</button>
-    <button class="rec" id="recBtn" title="Mit dem Mikrofon aufnehmen"><span class="dot"></span><span id="recLabel">Record</span></button>
+    <nav class="nav">
+      <button class="tab active" data-view="active">
+        <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Notizen</span>
+      </button>
+      <button class="tab" data-view="trash">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg><span>Papierkorb<span class="count" id="trashCount"></span></span>
+      </button>
+      <button class="primary" id="uploadBtn" title="Audiodatei hochladen">
+        <svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg><span>Audio</span>
+      </button>
+      <button class="rec" id="recBtn" title="Mit dem Mikrofon aufnehmen">
+        <span class="dot"></span><span id="recLabel">Record</span>
+      </button>
+    </nav>
     <input type="file" id="fileInput" accept="audio/*,video/*" multiple hidden>
   </div>
 </header>
