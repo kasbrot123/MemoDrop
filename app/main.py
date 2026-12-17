@@ -1,12 +1,16 @@
 """MemoDrop - receives audio via webhook, transcribes it with Whisper, shows notes."""
 
 import asyncio
+import hashlib
+import hmac
 import html
 import logging
 import mimetypes
 import os
 import re
+import secrets
 import sqlite3
+import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -14,7 +18,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.datastructures import UploadFile
@@ -23,6 +27,11 @@ DATA_DIR = Path(os.getenv("DATA_DIR", "/data"))
 AUDIO_DIR = DATA_DIR / "audio"
 DB_PATH = DATA_DIR / "memodrop.db"
 STATIC_DIR = Path(__file__).parent / "static"
+LOGIN_PAGE = Path(__file__).parent / "login.html"
+
+# Password for the web UI. Empty = no login (everything open).
+APP_PASSWORD = os.getenv("APP_PASSWORD", "")
+SESSION_DAYS = int(os.getenv("SESSION_DAYS", "30"))
 
 WHISPER_URL = os.getenv("WHISPER_URL", "http://whisper:9000").rstrip("/")
 WHISPER_LANGUAGE = os.getenv("WHISPER_LANGUAGE", "de").strip()
@@ -91,6 +100,7 @@ SETTING_DEFAULTS = {
     "forward_token": FORWARD_TOKEN,
     "default_recipient": DEFAULT_RECIPIENT,
     "trilium_enabled": False,
+    "trilium_timestamp": True,        # heading with date/time above each entry
     "trilium_url": TRILIUM_URL,
     "trilium_token": TRILIUM_TOKEN,
     "trilium_note_id": TRILIUM_NOTE_ID,
@@ -291,9 +301,11 @@ async def trilium_append(client: httpx.AsyncClient, note_id: str, s: dict) -> No
     if not text:
         raise RuntimeError("Kein Text zum Übertragen")
 
-    stamp = datetime.fromisoformat(note["created_at"]).astimezone().strftime("%d.%m.%Y %H:%M")
     body = "<br>".join(html.escape(line) for line in text.splitlines())
-    entry = f"<h3>{stamp}</h3><p>{body}</p>"
+    entry = f"<p>{body}</p>"
+    if s["trilium_timestamp"]:
+        stamp = datetime.fromisoformat(note["created_at"]).astimezone().strftime("%d.%m.%Y %H:%M")
+        entry = f"<h3>{stamp}</h3>{entry}"
 
     target = s["trilium_note_id"]
     headers = {"Authorization": s["trilium_token"]}
@@ -343,6 +355,90 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="MemoDrop", lifespan=lifespan)
+
+
+# ------------------------------------------------------------------------ login
+
+SESSION_COOKIE = "memodrop_session"
+# Reachable without login: the login itself, the webhook (has its own token) and the health check.
+PUBLIC_PATHS = {"/login", "/api/login", "/api/webhook", "/healthz"}
+failed_logins: dict[str, list[float]] = {}
+
+
+def session_key() -> bytes:
+    """Signing key for session cookies.
+
+    Random secret stored in /data (survives restarts), mixed with the password,
+    so changing APP_PASSWORD logs out every device.
+    """
+    path = DATA_DIR / "session.key"
+    if not path.exists():
+        path.write_bytes(secrets.token_bytes(32))
+    return hmac.new(path.read_bytes(), APP_PASSWORD.encode(), hashlib.sha256).digest()
+
+
+def sign(value: str) -> str:
+    return hmac.new(session_key(), value.encode(), hashlib.sha256).hexdigest()
+
+
+def is_logged_in(request: Request) -> bool:
+    cookie = request.cookies.get(SESSION_COOKIE, "")
+    expires, _, signature = cookie.partition(".")
+    if not expires.isdigit() or int(expires) < time.time():
+        return False
+    return hmac.compare_digest(signature, sign(expires))
+
+
+@app.middleware("http")
+async def require_login(request: Request, call_next):
+    if not APP_PASSWORD or request.url.path in PUBLIC_PATHS or is_logged_in(request):
+        return await call_next(request)
+    if request.url.path.startswith("/api/"):
+        return JSONResponse({"detail": "Nicht angemeldet"}, status_code=401)
+    return RedirectResponse("/login", status_code=303)
+
+
+@app.get("/login", include_in_schema=False)
+def login_page(request: Request):
+    if not APP_PASSWORD or is_logged_in(request):
+        return RedirectResponse("/", status_code=303)
+    return FileResponse(LOGIN_PAGE, headers={"Cache-Control": "no-store"})
+
+
+class LoginBody(BaseModel):
+    password: str
+
+
+@app.post("/api/login")
+async def login(body: LoginBody, request: Request):
+    if not APP_PASSWORD:
+        return {"ok": True}
+    ip = request.client.host if request.client else "?"
+    recent = [t for t in failed_logins.get(ip, []) if t > time.time() - 300]
+    if len(recent) >= 5:
+        raise HTTPException(429, "Zu viele Fehlversuche – bitte 5 Minuten warten")
+    if not hmac.compare_digest(body.password.encode(), APP_PASSWORD.encode()):
+        failed_logins[ip] = recent + [time.time()]
+        log.warning("Failed login from %s", ip)
+        await asyncio.sleep(1)  # slow down guessing
+        raise HTTPException(401, "Falsches Passwort")
+    failed_logins.pop(ip, None)
+
+    expires = str(int(time.time()) + SESSION_DAYS * 86400)
+    resp = JSONResponse({"ok": True})
+    resp.set_cookie(
+        SESSION_COOKIE, f"{expires}.{sign(expires)}",
+        max_age=SESSION_DAYS * 86400, httponly=True, samesite="lax",
+        secure=request.url.scheme == "https",
+    )
+    return resp
+
+
+@app.post("/api/logout")
+def logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(SESSION_COOKIE)
+    return resp
 
 
 # ---------------------------------------------------------------------- intake
@@ -419,7 +515,11 @@ def to_dict(row: sqlite3.Row) -> dict:
 @app.get("/api/config")
 def config():
     s = get_settings()
-    return {"forward_enabled": bool(s["forward_url"]), "trilium_enabled": trilium_ready(s)}
+    return {
+        "forward_enabled": bool(s["forward_url"]),
+        "trilium_enabled": trilium_ready(s),
+        "auth_enabled": bool(APP_PASSWORD),
+    }
 
 
 @app.get("/api/settings")
@@ -438,6 +538,7 @@ class SettingsUpdate(BaseModel):
     forward_token: str | None = None      # None = keep, "" = remove
     default_recipient: str | None = None
     trilium_enabled: bool | None = None
+    trilium_timestamp: bool | None = None
     trilium_url: str | None = None
     trilium_token: str | None = None      # None = keep, "" = remove
     trilium_note_id: str | None = None

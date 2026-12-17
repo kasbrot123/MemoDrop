@@ -108,6 +108,8 @@ MemoDrop nutzt die Trilium-ETAPI. Da es dort keinen „Anhängen“-Befehl gibt,
 
 ## Hinweise
 
-- Die Weboberfläche hat **keinen Login**. Nur im lokalen Netz betreiben oder hinter einen Reverse-Proxy mit Authentifizierung stellen.
+- **Login:** Ist `APP_PASSWORD` gesetzt, fragt die Weboberfläche nach dem Passwort. Ein Gerät bleibt `SESSION_DAYS` Tage angemeldet (Standard 30); ändert man das Passwort, sind alle Geräte abgemeldet. Nach 5 Fehlversuchen in 5 Minuten wird die IP kurz gesperrt. Ohne `APP_PASSWORD` ist die Seite offen.
+- Der **Webhook** braucht keinen Login (der Signal-Bot kann sich nicht anmelden) – dafür `WEBHOOK_TOKEN` setzen.
+- Über das Internet erreichbar nur mit **HTTPS** (Reverse-Proxy), sonst geht das Passwort im Klartext übers Netz.
 - GPU: im `docker-compose.yml` das Image `onerahmet/openai-whisper-asr-webservice:latest-gpu` verwenden und eine GPU-Reservierung hinzufügen.
 - Daten liegen in `./data` – für ein Backup reicht es, diesen Ordner zu sichern.

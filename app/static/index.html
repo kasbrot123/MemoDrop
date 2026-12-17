@@ -6,18 +6,33 @@
 <meta name="theme-color" content="#3b5bdb">
 <title>MemoDrop</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎙️</text></svg>">
+<script>
+  // Theme: "auto" | "light" | "dark", stored per device. Runs before first paint (no flash).
+  (function () {
+    var mq = matchMedia("(prefers-color-scheme: dark)");
+    window.applyTheme = function () {
+      var pref = "auto";
+      try { pref = localStorage.getItem("theme") || "auto"; } catch (e) {}
+      var dark = pref === "dark" || (pref === "auto" && mq.matches);
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+      document.documentElement.dataset.themePref = pref;
+    };
+    applyTheme();
+    mq.addEventListener("change", applyTheme);
+  })();
+</script>
 <style>
   :root {
+    color-scheme: light;
     --bg: #f6f6f4; --card: #ffffff; --text: #1d1d1b; --muted: #6b6b66;
     --border: #e4e4df; --accent: #3b5bdb; --accent-soft: #e7ecff;
     --danger: #c92a2a; --warn: #e67700; --ok: #2b8a3e;
   }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #141414; --card: #1e1e1e; --text: #ececea; --muted: #9a9a95;
-      --border: #2e2e2c; --accent: #7b93ff; --accent-soft: #252c48;
-      --danger: #ff6b6b; --warn: #ffa94d; --ok: #69db7c;
-    }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #141414; --card: #1e1e1e; --text: #ececea; --muted: #9a9a95;
+    --border: #2e2e2c; --accent: #7b93ff; --accent-soft: #252c48;
+    --danger: #ff6b6b; --warn: #ffa94d; --ok: #69db7c;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
@@ -122,6 +137,11 @@
   .card h3 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
   .switch-row { display: flex; gap: 14px; align-items: flex-start; cursor: pointer; }
   .switch-row + .switch-row { margin-top: 14px; }
+  .seg { display: inline-flex; gap: 3px; padding: 3px; border: 1px solid var(--border);
+         border-radius: 10px; background: var(--bg); }
+  .seg button { border: none; background: none; color: var(--muted); padding: 6px 16px; border-radius: 7px; }
+  .seg button:hover { color: var(--text); }
+  .seg button.active { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.18); }
   .field .opt { font-size: 13px; }
   .switch-row small { display: block; color: var(--muted); font-size: 14px; margin-top: 2px; }
   .switch-row input { appearance: none; -webkit-appearance: none; width: 46px; height: 28px; margin: 0;
@@ -195,6 +215,16 @@
     <h2>Einstellungen</h2>
 
     <div class="card">
+      <h3>Darstellung</h3>
+      <div class="seg" role="radiogroup" aria-label="Farbschema">
+        <button data-theme-opt="auto" role="radio">Auto</button>
+        <button data-theme-opt="light" role="radio">Hell</button>
+        <button data-theme-opt="dark" role="radio">Dunkel</button>
+      </div>
+      <p class="hint">„Auto“ folgt der Einstellung des Geräts. Gilt nur für diesen Browser.</p>
+    </div>
+
+    <div class="card">
       <h3>Signal</h3>
       <label class="switch-row">
         <input type="checkbox" id="setSignal">
@@ -227,7 +257,12 @@
       <label class="switch-row">
         <input type="checkbox" id="setTrilium">
         <span><b>In Trilium schreiben</b>
-          <small>Nach der ersten Transkription wird der Text mit Datum und Uhrzeit unten an die Ziel-Notiz angehängt.</small></span>
+          <small>Nach der ersten Transkription wird der Text unten an die Ziel-Notiz angehängt.</small></span>
+      </label>
+      <label class="switch-row">
+        <input type="checkbox" id="setTriliumStamp">
+        <span><b>Datum und Uhrzeit mitschreiben</b>
+          <small>Überschrift mit dem Zeitpunkt der Aufnahme über jedem Eintrag, z. B. „17.12.2026 14:30“.</small></span>
       </label>
       <label class="field">Trilium URL
         <input id="setTriliumUrl" placeholder="http://host.docker.internal:8081" autocomplete="off" spellcheck="false">
@@ -244,6 +279,15 @@
         <button class="danger" data-clear="trilium_token" hidden>Token entfernen</button>
       </div>
       <p class="hint" id="triliumStatus"></p>
+    </div>
+
+    <div class="card" id="accountCard" hidden>
+      <h3>Konto</h3>
+      <div class="row" style="margin-top:0">
+        <button id="logoutBtn">Abmelden</button>
+      </div>
+      <p class="hint">Das Passwort wird in der <code>.env</code> als <code>APP_PASSWORD</code> festgelegt.
+        Wird es geändert, sind alle Geräte abgemeldet.</p>
     </div>
 
     <p class="hint">Tokens werden nie im Browser angezeigt. Ein leeres Token-Feld lässt das gespeicherte Token unverändert.
@@ -273,6 +317,10 @@ function fmtDate(iso) {
 }
 async function api(path, opts = {}) {
   const r = await fetch(path, opts);
+  if (r.status === 401 && path !== "/api/login") {  // session expired / logged out
+    location.replace("/login");
+    throw new Error("Nicht angemeldet");
+  }
   if (!r.ok) {
     let msg = r.statusText;
     try { msg = (await r.json()).detail || msg; } catch {}
@@ -520,7 +568,27 @@ $("#recBtn").addEventListener("click", async () => {
 async function refreshConfig() {
   const c = await api("/api/config");
   state.forward = c.forward_enabled; state.trilium = c.trilium_enabled; state.lastJson = "";
+  $("#accountCard").hidden = !c.auth_enabled;
 }
+
+$("#logoutBtn").addEventListener("click", async () => {
+  await fetch("/api/logout", { method: "POST" });
+  location.replace("/login");
+});
+
+// ---- theme (stored per device in localStorage, applied by the script in <head>)
+function markTheme() {
+  const pref = document.documentElement.dataset.themePref;
+  document.querySelectorAll("[data-theme-opt]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.themeOpt === pref);
+    b.setAttribute("aria-checked", b.dataset.themeOpt === pref);
+  });
+}
+document.querySelectorAll("[data-theme-opt]").forEach((b) => b.addEventListener("click", () => {
+  try { localStorage.setItem("theme", b.dataset.themeOpt); } catch {}
+  applyTheme(); markTheme();
+}));
+markTheme();
 
 // Token fields are write-only: the server only says whether a token is stored.
 function setTokenField(input, key, isSet) {
@@ -537,6 +605,7 @@ async function loadSettings() {
   $("#setRecipient").value = s.default_recipient;
   setTokenField($("#setForwardToken"), "forward_token", s.forward_token_set);
   $("#setTrilium").checked = s.trilium_enabled;
+  $("#setTriliumStamp").checked = s.trilium_timestamp;
   $("#setTriliumUrl").value = s.trilium_url;
   setTokenField($("#setTriliumToken"), "trilium_token", s.trilium_token_set);
   $("#setNoteId").value = s.trilium_note_id;
@@ -560,6 +629,7 @@ function toggle(sel, key, on, off) {
 toggle("#setSignal", "signal_reply", "Signal-Antwort an", "Signal-Antwort aus");
 toggle("#setSignalWeb", "signal_reply_web", "Browser-Aufnahmen werden geschickt", "Browser-Aufnahmen werden nicht geschickt");
 toggle("#setTrilium", "trilium_enabled", "Trilium an", "Trilium aus");
+toggle("#setTriliumStamp", "trilium_timestamp", "Datum/Uhrzeit wird mitgeschrieben", "Ohne Datum/Uhrzeit");
 
 function cardValues(fields, tokenSel, tokenKey) {
   const v = Object.fromEntries(Object.entries(fields).map(([k, sel]) => [k, $(sel).value.trim()]));
